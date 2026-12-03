@@ -175,10 +175,15 @@ export default function Entities() {
     setDeleting(true);
     try {
       const uniqueTargets = [...new Map(targets.map((entity) => [entity.id, entity])).values()];
-      const results = await Promise.allSettled(uniqueTargets.map((entity) => api.deleteEntity(entity.id)));
-      const deletedIds = uniqueTargets
-        .filter((_, index) => results[index].status === "fulfilled")
-        .map((entity) => entity.id);
+      const deletedIds = [];
+      for (const entity of uniqueTargets) {
+        try {
+          await api.deleteEntity(entity.id);
+          deletedIds.push(entity.id);
+        } catch {
+          // Keep deleting the remaining businesses and report failures below.
+        }
+      }
       const failedCount = uniqueTargets.length - deletedIds.length;
 
       if (deletedIds.length > 0) {

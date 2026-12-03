@@ -122,10 +122,15 @@ export default function Subscriptions() {
     setDeleting(true);
     try {
       const uniqueTargets = [...new Map(targets.map((subscription) => [subscription.id, subscription])).values()];
-      const results = await Promise.allSettled(uniqueTargets.map((subscription) => api.deleteSubscription(subscription.id)));
-      const deletedIds = uniqueTargets
-        .filter((_, index) => results[index].status === "fulfilled")
-        .map((subscription) => subscription.id);
+      const deletedIds = [];
+      for (const subscription of uniqueTargets) {
+        try {
+          await api.deleteSubscription(subscription.id);
+          deletedIds.push(subscription.id);
+        } catch {
+          // Keep deleting the remaining subscriptions and report failures below.
+        }
+      }
       const failedCount = uniqueTargets.length - deletedIds.length;
 
       if (deletedIds.length > 0) {
