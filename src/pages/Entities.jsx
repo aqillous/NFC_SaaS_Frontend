@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Plus,
@@ -44,6 +44,8 @@ export default function Entities() {
   const [selected, setSelected] = useState([]);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deleteInProgress = useRef(false);
   const [detailEntity, setDetailEntity] = useState(null);
   const [feedbackEntity, setFeedbackEntity] = useState(null);
 
@@ -162,46 +164,56 @@ export default function Entities() {
   };
 
   const handleDelete = async () => {
+    if (deleteInProgress.current) return;
+
     const targets = pendingBulkDelete
       ? entities.filter((entity) => selected.includes(entity.id))
       : pendingDelete ? [pendingDelete] : [];
     if (targets.length === 0) return;
 
-    const results = await Promise.allSettled(targets.map((entity) => api.deleteEntity(entity.id)));
-    const deletedIds = targets
-      .filter((_, index) => results[index].status === "fulfilled")
-      .map((entity) => entity.id);
-    const failedCount = targets.length - deletedIds.length;
+    deleteInProgress.current = true;
+    setDeleting(true);
+    try {
+      const uniqueTargets = [...new Map(targets.map((entity) => [entity.id, entity])).values()];
+      const results = await Promise.allSettled(uniqueTargets.map((entity) => api.deleteEntity(entity.id)));
+      const deletedIds = uniqueTargets
+        .filter((_, index) => results[index].status === "fulfilled")
+        .map((entity) => entity.id);
+      const failedCount = uniqueTargets.length - deletedIds.length;
 
-    if (deletedIds.length > 0) {
-      setEntities((current) => current.filter((entity) => !deletedIds.includes(entity.id)));
-      setSubsByEntity((current) => Object.fromEntries(
-        Object.entries(current).filter(([entityId]) => !deletedIds.includes(entityId)),
-      ));
-      setSelected((current) => current.filter((id) => !deletedIds.includes(id)));
-    }
-
-    if (pendingBulkDelete) {
       if (deletedIds.length > 0) {
-        toast.success(language === "az"
-          ? `${deletedIds.length} biznes silindi`
-          : `${deletedIds.length} businesses deleted`);
+        setEntities((current) => current.filter((entity) => !deletedIds.includes(entity.id)));
+        setSubsByEntity((current) => Object.fromEntries(
+          Object.entries(current).filter(([entityId]) => !deletedIds.includes(entityId)),
+        ));
+        setSelected((current) => current.filter((id) => !deletedIds.includes(id)));
       }
-      if (failedCount > 0) {
-        toast.error(language === "az"
-          ? `${failedCount} biznes silinmədi`
-          : `Failed to delete ${failedCount} businesses`);
-      }
-    } else if (deletedIds.length > 0) {
-      toast.success(language === "az"
-        ? `${pendingDelete.name} silindi`
-        : `${pendingDelete.name} deleted`);
-    } else {
-      toast.error(language === "az" ? "Biznes silinmədi" : "Failed to delete business");
-    }
 
-    setPendingDelete(null);
-    setPendingBulkDelete(false);
+      if (pendingBulkDelete) {
+        if (deletedIds.length > 0) {
+          toast.success(language === "az"
+            ? `${deletedIds.length} biznes silindi`
+            : `${deletedIds.length} businesses deleted`);
+        }
+        if (failedCount > 0) {
+          toast.error(language === "az"
+            ? `${failedCount} biznes silinmədi`
+            : `Failed to delete ${failedCount} businesses`);
+        }
+      } else if (deletedIds.length > 0) {
+        toast.success(language === "az"
+          ? `${pendingDelete.name} silindi`
+          : `${pendingDelete.name} deleted`);
+      } else {
+        toast.error(language === "az" ? "Biznes silinmədi" : "Failed to delete business");
+      }
+
+      setPendingDelete(null);
+      setPendingBulkDelete(false);
+    } finally {
+      deleteInProgress.current = false;
+      setDeleting(false);
+    }
   };
 
   return (
@@ -522,6 +534,8 @@ export default function Entities() {
           ? allEntitiesSelected ? t.deleteAllBusinessesConfirmation : t.deleteSelectedBusinessesConfirmation
           : t.deleteBusinessConfirmation}
         confirmLabel={pendingBulkDelete ? (allEntitiesSelected ? t.deleteAll : t.deleteSelected) : t.delete}
+        busy={deleting}
+        processingLabel={language === "az" ? "Silinir..." : "Deleting..."}
         danger
         onConfirm={handleDelete}
         onCancel={() => {

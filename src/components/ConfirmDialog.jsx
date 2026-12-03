@@ -7,6 +7,8 @@ export default function ConfirmDialog({
   message,
   confirmLabel = 'Confirm',
   danger = false,
+  busy = false,
+  processingLabel = 'Processing...',
   onConfirm,
   onCancel,
   requireText,
@@ -21,11 +23,11 @@ export default function ConfirmDialog({
     }
     cancelRef.current?.focus()
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') onCancel()
+      if (event.key === 'Escape' && !busy) onCancel()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, onCancel])
+  }, [open, onCancel, busy])
 
   if (!open) return null
 
@@ -36,6 +38,7 @@ export default function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
         aria-describedby="confirm-dialog-message"
+        aria-busy={busy}
         className="w-full max-w-sm rounded-xl bg-white p-5 shadow-panel"
       >
         <div className="flex items-start gap-3">
@@ -66,15 +69,16 @@ export default function ConfirmDialog({
           </div>
         )}
         <div className="mt-5 flex justify-end gap-2">
-          <button ref={cancelRef} className="btn-secondary" onClick={onCancel}>
+          <button ref={cancelRef} type="button" className="btn-secondary" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
           <button
+            type="button"
             className={danger ? 'btn-danger' : 'btn-primary'}
             onClick={onConfirm}
-            disabled={requireText ? typedText !== requireText : false}
+            disabled={busy || (requireText ? typedText !== requireText : false)}
           >
-            {confirmLabel}
+            {busy ? processingLabel : confirmLabel}
           </button>
         </div>
       </div>

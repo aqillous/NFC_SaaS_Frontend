@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Pencil, Trash2, CalendarDays } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -26,6 +26,8 @@ export default function Subscriptions() {
   const [pendingDelete, setPendingDelete] = useState(null);
   const [selected, setSelected] = useState([]);
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const deleteInProgress = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,41 +111,51 @@ export default function Subscriptions() {
     subscriptions.every((subscription) => selected.includes(subscription.id));
 
   const handleDelete = async () => {
+    if (deleteInProgress.current) return;
+
     const targets = pendingBulkDelete
       ? subscriptions.filter((subscription) => selected.includes(subscription.id))
       : pendingDelete ? [pendingDelete] : [];
     if (targets.length === 0) return;
 
-    const results = await Promise.allSettled(targets.map((subscription) => api.deleteSubscription(subscription.id)));
-    const deletedIds = targets
-      .filter((_, index) => results[index].status === "fulfilled")
-      .map((subscription) => subscription.id);
-    const failedCount = targets.length - deletedIds.length;
+    deleteInProgress.current = true;
+    setDeleting(true);
+    try {
+      const uniqueTargets = [...new Map(targets.map((subscription) => [subscription.id, subscription])).values()];
+      const results = await Promise.allSettled(uniqueTargets.map((subscription) => api.deleteSubscription(subscription.id)));
+      const deletedIds = uniqueTargets
+        .filter((_, index) => results[index].status === "fulfilled")
+        .map((subscription) => subscription.id);
+      const failedCount = uniqueTargets.length - deletedIds.length;
 
-    if (deletedIds.length > 0) {
-      setSubscriptions((current) => current.filter((item) => !deletedIds.includes(item.id)));
-      setSelected((current) => current.filter((id) => !deletedIds.includes(id)));
-    }
-
-    if (pendingBulkDelete) {
       if (deletedIds.length > 0) {
-        toast.success(language === "az"
-          ? `${deletedIds.length} abunəlik silindi`
-          : `${deletedIds.length} subscriptions deleted`);
+        setSubscriptions((current) => current.filter((item) => !deletedIds.includes(item.id)));
+        setSelected((current) => current.filter((id) => !deletedIds.includes(id)));
       }
-      if (failedCount > 0) {
-        toast.error(language === "az"
-          ? `${failedCount} abunəlik silinmədi`
-          : `Failed to delete ${failedCount} subscriptions`);
-      }
-    } else if (deletedIds.length > 0) {
-      toast.success(language === "az" ? "Abunəlik silindi" : "Subscription deleted");
-    } else {
-      toast.error(language === "az" ? "Abunəlik silinmədi" : "Failed to delete subscription");
-    }
 
-    setPendingDelete(null);
-    setPendingBulkDelete(false);
+      if (pendingBulkDelete) {
+        if (deletedIds.length > 0) {
+          toast.success(language === "az"
+            ? `${deletedIds.length} abunəlik silindi`
+            : `${deletedIds.length} subscriptions deleted`);
+        }
+        if (failedCount > 0) {
+          toast.error(language === "az"
+            ? `${failedCount} abunəlik silinmədi`
+            : `Failed to delete ${failedCount} subscriptions`);
+        }
+      } else if (deletedIds.length > 0) {
+        toast.success(language === "az" ? "Abunəlik silindi" : "Subscription deleted");
+      } else {
+        toast.error(language === "az" ? "Abunəlik silinmədi" : "Failed to delete subscription");
+      }
+
+      setPendingDelete(null);
+      setPendingBulkDelete(false);
+    } finally {
+      deleteInProgress.current = false;
+      setDeleting(false);
+    }
   };
 
   return (
@@ -445,6 +457,8 @@ export default function Subscriptions() {
           ? allSubscriptionsSelected ? t.deleteAllSubscriptionsConfirmation : t.deleteSelectedSubscriptionsConfirmation
           : t.deleteSubscriptionConfirmation}
         confirmLabel={pendingBulkDelete ? (allSubscriptionsSelected ? t.deleteAll : t.deleteSelected) : t.delete}
+        busy={deleting}
+        processingLabel={language === "az" ? "Silinir..." : "Deleting..."}
         danger
         onConfirm={handleDelete}
         onCancel={() => {
