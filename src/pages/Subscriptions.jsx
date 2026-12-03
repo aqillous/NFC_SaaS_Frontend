@@ -24,13 +24,15 @@ export default function Subscriptions() {
   const [sortKey, setSortKey] = useState("default");
   const [modalState, setModalState] = useState({ open: false, subscription: null });
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [selected, setSelected] = useState([]);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const [subsRes, entitiesRes] = await Promise.all([
-        api.listSubscriptions({}),
-        api.listEntities({}),
+        api.listSubscriptions({ limit: 500 }),
+        api.listEntities({ limit: 500 }),
       ]);
       setSubscriptions(subsRes.data);
       setEntities(entitiesRes.data);
@@ -103,18 +105,45 @@ export default function Subscriptions() {
     ).length,
     expired: subscriptions.filter((item) => !item.is_currently_valid || item.status === "EXPIRED").length,
   }), [subscriptions]);
+  const allSubscriptionsSelected = subscriptions.length > 0 &&
+    subscriptions.every((subscription) => selected.includes(subscription.id));
 
   const handleDelete = async () => {
-    if (!pendingDelete) return;
-    try {
-      await api.deleteSubscription(pendingDelete.id);
-      toast.success("Subscription deleted");
-      setSubscriptions((current) => current.filter((item) => item.id !== pendingDelete.id));
-    } catch {
-      toast.error("Failed to delete subscription");
-    } finally {
-      setPendingDelete(null);
+    const targets = pendingBulkDelete
+      ? subscriptions.filter((subscription) => selected.includes(subscription.id))
+      : pendingDelete ? [pendingDelete] : [];
+    if (targets.length === 0) return;
+
+    const results = await Promise.allSettled(targets.map((subscription) => api.deleteSubscription(subscription.id)));
+    const deletedIds = targets
+      .filter((_, index) => results[index].status === "fulfilled")
+      .map((subscription) => subscription.id);
+    const failedCount = targets.length - deletedIds.length;
+
+    if (deletedIds.length > 0) {
+      setSubscriptions((current) => current.filter((item) => !deletedIds.includes(item.id)));
+      setSelected((current) => current.filter((id) => !deletedIds.includes(id)));
     }
+
+    if (pendingBulkDelete) {
+      if (deletedIds.length > 0) {
+        toast.success(language === "az"
+          ? `${deletedIds.length} abunəlik silindi`
+          : `${deletedIds.length} subscriptions deleted`);
+      }
+      if (failedCount > 0) {
+        toast.error(language === "az"
+          ? `${failedCount} abunəlik silinmədi`
+          : `Failed to delete ${failedCount} subscriptions`);
+      }
+    } else if (deletedIds.length > 0) {
+      toast.success(language === "az" ? "Abunəlik silindi" : "Subscription deleted");
+    } else {
+      toast.error(language === "az" ? "Abunəlik silinmədi" : "Failed to delete subscription");
+    }
+
+    setPendingDelete(null);
+    setPendingBulkDelete(false);
   };
 
   return (
@@ -178,16 +207,54 @@ export default function Subscriptions() {
             </button>
           ))}
         </div>
-        <p className="text-sm text-ink-400">
-          {loading ? "Loading..." : `${filtered.length} ${language === "az" ? "abunəlik" : "subscriptions"}`}
-        </p>
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm text-ink-400">
+            {loading ? "Loading..." : `${filtered.length} ${language === "az" ? "abunəlik" : "subscriptions"}`}
+          </p>
+          <button
+            type="button"
+            className="text-sm font-semibold text-ink-500 hover:text-ink-900"
+            onClick={() => setSelected((current) =>
+              filtered.every((subscription) => current.includes(subscription.id))
+                ? current.filter((id) => !filtered.some((subscription) => subscription.id === id))
+                : [...new Set([...current, ...filtered.map((subscription) => subscription.id)])],
+            )}
+            disabled={filtered.length === 0}
+          >
+            {t.selectAll}
+          </button>
+        </div>
       </div>
+
+      {selected.length > 0 && (
+        <div className="mb-3 flex items-center gap-2 rounded-2xl border border-ink-100 bg-white p-2 shadow-subtle">
+          <span className="flex-1 px-2 text-sm font-semibold text-ink-700">{selected.length} {t.selected}</span>
+          <button type="button" className="btn-danger !w-auto" onClick={() => setPendingBulkDelete(true)}>
+            <Trash2 size={14} /> {allSubscriptionsSelected ? t.deleteAll : t.deleteSelected}
+          </button>
+          <button type="button" className="btn-secondary !w-auto" onClick={() => setSelected([])}>
+            {t.clear}
+          </button>
+        </div>
+      )}
 
       <div className="panel hidden overflow-hidden lg:block">
         <table className="w-full text-left text-sm">
           <caption className="sr-only">Subscriptions and validity periods</caption>
           <thead>
             <tr className="border-b border-ink-100 bg-ink-50/70 text-xs uppercase tracking-wide text-ink-400">
+              <th className="w-12 px-4 py-3.5">
+                <input
+                  type="checkbox"
+                  aria-label="Select all subscriptions"
+                  checked={filtered.length > 0 && filtered.every((subscription) => selected.includes(subscription.id))}
+                  onChange={(event) => setSelected((current) =>
+                    event.target.checked
+                      ? [...new Set([...current, ...filtered.map((subscription) => subscription.id)])]
+                      : current.filter((id) => !filtered.some((subscription) => subscription.id === id)),
+                  )}
+                />
+              </th>
               <th className="px-5 py-3.5 text-xs font-semibold uppercase tracking-wide text-ink-400">
                 <button type="button" onClick={() => setSortKey("business")} className="inline-flex items-center gap-1">{t.business} ⇅</button>
               </th>
@@ -204,9 +271,9 @@ export default function Subscriptions() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6} className="px-5 py-14 text-center text-sm text-ink-300">Loading subscriptions...</td></tr>
+              <tr><td colSpan={7} className="px-5 py-14 text-center text-sm text-ink-300">Loading subscriptions...</td></tr>
             ) : filtered.length === 0 ? (
-              <tr><td colSpan={6} className="px-5 py-14 text-center text-sm text-ink-300">No subscriptions found.</td></tr>
+              <tr><td colSpan={7} className="px-5 py-14 text-center text-sm text-ink-300">No subscriptions found.</td></tr>
             ) : filtered.map((subscription) => {
               const badge = subscriptionBadgeProps(subscription, language);
               const entity = entityById[subscription.entity_id];
@@ -214,6 +281,18 @@ export default function Subscriptions() {
               const isExpired = !subscription.is_currently_valid || subscription.status === "EXPIRED";
               return (
                 <tr key={subscription.id} className="border-b border-ink-100 last:border-0 hover:bg-ink-50/60">
+                  <td className="px-4 py-4">
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(subscription.id)}
+                      aria-label={`Select subscription for ${entity?.name || "business"}`}
+                      onChange={(event) => setSelected((current) =>
+                        event.target.checked
+                          ? [...new Set([...current, subscription.id])]
+                          : current.filter((id) => id !== subscription.id),
+                      )}
+                    />
+                  </td>
                   <td className={`px-5 py-4 ${isExpired ? "border-l-2 border-l-rust-500" : ""}`}>
                     <p className="font-semibold text-ink-900">{entity?.name || "—"}</p>
                     <button
@@ -287,9 +366,21 @@ export default function Subscriptions() {
           return (
             <article key={subscription.id} className={`panel p-4 sm:p-5 ${isExpired ? "border-l-2 border-l-rust-500/50" : ""}`}>
               <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+                <div className="flex min-w-0 items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(subscription.id)}
+                    aria-label={`Select subscription for ${entity?.name || "business"}`}
+                    onChange={(event) => setSelected((current) =>
+                      event.target.checked
+                        ? [...new Set([...current, subscription.id])]
+                        : current.filter((id) => id !== subscription.id),
+                    )}
+                  />
+                  <div className="min-w-0">
                   <p className="truncate font-semibold text-ink-900">{entity?.name || "Unknown entity"}</p>
                   <p className="mt-1 text-xs text-ink-400">{formatStatus(subscription.status)}</p>
+                  </div>
                 </div>
                 <Badge variant={badge.variant}>{badge.label}</Badge>
               </div>
@@ -344,14 +435,22 @@ export default function Subscriptions() {
         }}
       />
       <ConfirmDialog
-        open={!!pendingDelete}
-        title="Delete subscription"
-        message="This removes the subscription record. The entity will show as having no subscription until a new one is created."
-        confirmLabel="Delete subscription"
+        open={!!pendingDelete || pendingBulkDelete}
+        title={pendingBulkDelete
+          ? allSubscriptionsSelected
+            ? (language === "az" ? "Bütün abunəlikləri sil?" : "Delete all subscriptions?")
+            : (language === "az" ? "Seçilmiş abunəlikləri sil?" : "Delete selected subscriptions?")
+          : (language === "az" ? "Abunəliyi sil?" : "Delete subscription?")}
+        message={pendingBulkDelete
+          ? allSubscriptionsSelected ? t.deleteAllSubscriptionsConfirmation : t.deleteSelectedSubscriptionsConfirmation
+          : t.deleteSubscriptionConfirmation}
+        confirmLabel={pendingBulkDelete ? (allSubscriptionsSelected ? t.deleteAll : t.deleteSelected) : t.delete}
         danger
-        requireText={pendingDelete ? (entityById[pendingDelete.entity_id]?.name || "") : undefined}
         onConfirm={handleDelete}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => {
+          setPendingDelete(null);
+          setPendingBulkDelete(false);
+        }}
       />
     </div>
   );

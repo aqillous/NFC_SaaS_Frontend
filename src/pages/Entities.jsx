@@ -43,6 +43,7 @@ export default function Entities() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState([]);
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
   const [detailEntity, setDetailEntity] = useState(null);
   const [feedbackEntity, setFeedbackEntity] = useState(null);
 
@@ -50,11 +51,11 @@ export default function Entities() {
     setLoading(true);
 
     try {
-      const { data } = await api.listEntities({});
+      const { data } = await api.listEntities({ limit: 500 });
 
       setEntities(data);
 
-      const { data: subs } = await api.listSubscriptions({});
+      const { data: subs } = await api.listSubscriptions({ limit: 500 });
 
       const latestByEntity = {};
 
@@ -130,6 +131,7 @@ export default function Entities() {
   const pageSize = 25;
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const allEntitiesSelected = entities.length > 0 && entities.every((entity) => selected.includes(entity.id));
 
   const handleCopy = async (url) => {
     try {
@@ -160,23 +162,46 @@ export default function Entities() {
   };
 
   const handleDelete = async () => {
-    if (!pendingDelete) return;
+    const targets = pendingBulkDelete
+      ? entities.filter((entity) => selected.includes(entity.id))
+      : pendingDelete ? [pendingDelete] : [];
+    if (targets.length === 0) return;
 
-    try {
-      await api.deleteEntity(pendingDelete.id);
+    const results = await Promise.allSettled(targets.map((entity) => api.deleteEntity(entity.id)));
+    const deletedIds = targets
+      .filter((_, index) => results[index].status === "fulfilled")
+      .map((entity) => entity.id);
+    const failedCount = targets.length - deletedIds.length;
 
+    if (deletedIds.length > 0) {
+      setEntities((current) => current.filter((entity) => !deletedIds.includes(entity.id)));
+      setSubsByEntity((current) => Object.fromEntries(
+        Object.entries(current).filter(([entityId]) => !deletedIds.includes(entityId)),
+      ));
+      setSelected((current) => current.filter((id) => !deletedIds.includes(id)));
+    }
+
+    if (pendingBulkDelete) {
+      if (deletedIds.length > 0) {
+        toast.success(language === "az"
+          ? `${deletedIds.length} biznes silindi`
+          : `${deletedIds.length} businesses deleted`);
+      }
+      if (failedCount > 0) {
+        toast.error(language === "az"
+          ? `${failedCount} biznes silinmədi`
+          : `Failed to delete ${failedCount} businesses`);
+      }
+    } else if (deletedIds.length > 0) {
       toast.success(language === "az"
         ? `${pendingDelete.name} silindi`
         : `${pendingDelete.name} deleted`);
-
-      setEntities((prev) =>
-        prev.filter((entity) => entity.id !== pendingDelete.id),
-      );
-    } catch {
+    } else {
       toast.error(language === "az" ? "Biznes silinmədi" : "Failed to delete business");
-    } finally {
-      setPendingDelete(null);
     }
+
+    setPendingDelete(null);
+    setPendingBulkDelete(false);
   };
 
   return (
@@ -240,6 +265,18 @@ export default function Entities() {
         <p className="text-ink-400">
           {filtered.length} {language === "az" ? "biznes" : "businesses"}
         </p>
+        <button
+          type="button"
+          className="text-sm font-semibold text-ink-500 hover:text-ink-900"
+          onClick={() => setSelected((current) =>
+            filtered.every((entity) => current.includes(entity.id))
+              ? current.filter((id) => !filtered.some((entity) => entity.id === id))
+              : [...new Set([...current, ...filtered.map((entity) => entity.id)])],
+          )}
+          disabled={filtered.length === 0}
+        >
+          {t.selectAll}
+        </button>
       </div>
 
       {selected.length > 0 && (
@@ -247,6 +284,9 @@ export default function Entities() {
           <span className="flex-1 px-2 text-sm font-semibold text-ink-700">{selected.length} {t.selected}</span>
           <button type="button" className="btn-secondary !w-auto" onClick={exportSelected}>
             {t.exportCsv}
+          </button>
+          <button type="button" className="btn-danger !w-auto" onClick={() => setPendingBulkDelete(true)}>
+            <Trash2 size={14} /> {allEntitiesSelected ? t.deleteAll : t.deleteSelected}
           </button>
           <button type="button" className="btn-secondary !w-auto" onClick={() => setSelected([])}>
             {t.clear}
@@ -265,13 +305,13 @@ export default function Entities() {
               <th className="w-12 px-3 py-3">
                 <input
                   type="checkbox"
-                  aria-label="Select all businesses on this page"
-                  checked={paged.length > 0 && paged.every((entity) => selected.includes(entity.id))}
+                  aria-label="Select all businesses"
+                  checked={filtered.length > 0 && filtered.every((entity) => selected.includes(entity.id))}
                   onChange={(event) =>
                     setSelected((current) =>
                       event.target.checked
-                        ? [...new Set([...current, ...paged.map((entity) => entity.id)])]
-                        : current.filter((id) => !paged.some((entity) => entity.id === id)),
+                        ? [...new Set([...current, ...filtered.map((entity) => entity.id)])]
+                        : current.filter((id) => !filtered.some((entity) => entity.id === id)),
                     )
                   }
                 />
@@ -390,26 +430,39 @@ export default function Entities() {
                 onClick={() => navigate(`/entities/${entity.id}`)}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <button
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      navigate(`/entities/${entity.id}`);
-                    }}
-                    className="flex min-w-0 items-center gap-2 text-left"
-                  >
-                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarPalette(entity.name)}`}>
-                      {entity.name?.[0]?.toUpperCase() || "B"}
-                    </span>
-                    <span>
-                      <span className="block truncate font-semibold text-ink-900">{capitalizeName(entity.name)}</span>
-
-                      <span className="mt-1 flex items-center gap-1.5 text-xs text-ink-400">
-                        {entity.type === "RESTAURANT" ? <UtensilsCrossed size={13} /> : <BedDouble size={13} />}
-                        {entity.type === "RESTAURANT" ? t.restaurant : t.hotel}
-                        {!entity.is_active && <span>• {t.inactive}</span>}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(entity.id)}
+                      aria-label={`Select ${entity.name}`}
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={(event) => setSelected((current) =>
+                        event.target.checked
+                          ? [...new Set([...current, entity.id])]
+                          : current.filter((id) => id !== entity.id),
+                      )}
+                    />
+                    <button
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        navigate(`/entities/${entity.id}`);
+                      }}
+                      className="flex min-w-0 items-center gap-2 text-left"
+                    >
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${avatarPalette(entity.name)}`}>
+                        {entity.name?.[0]?.toUpperCase() || "B"}
                       </span>
-                    </span>
-                  </button>
+                      <span>
+                        <span className="block truncate font-semibold text-ink-900">{capitalizeName(entity.name)}</span>
+
+                        <span className="mt-1 flex items-center gap-1.5 text-xs text-ink-400">
+                          {entity.type === "RESTAURANT" ? <UtensilsCrossed size={13} /> : <BedDouble size={13} />}
+                          {entity.type === "RESTAURANT" ? t.restaurant : t.hotel}
+                          {!entity.is_active && <span>• {t.inactive}</span>}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
 
                   <Badge variant={badge.variant}>{badge.label}</Badge>
                 </div>
@@ -459,16 +512,22 @@ export default function Entities() {
 
       {/* Delete dialog */}
       <ConfirmDialog
-        open={!!pendingDelete}
-        title={language === "az" ? "Biznesi sil" : "Delete business"}
-        message={language === "az"
-          ? `"${pendingDelete?.name}" və onun abunəlikləri həmişəlik silinəcək. NFC kartı dərhal işləməyəcək. Bu əməliyyat geri qaytarıla bilməz.`
-          : `This permanently deletes "${pendingDelete?.name}" and its subscriptions. The NFC card will stop working immediately. This cannot be undone.`}
-        confirmLabel={language === "az" ? "Biznesi sil" : "Delete business"}
+        open={!!pendingDelete || pendingBulkDelete}
+        title={pendingBulkDelete
+          ? allEntitiesSelected
+            ? (language === "az" ? "Bütün biznesləri sil?" : "Delete all businesses?")
+            : (language === "az" ? "Seçilmiş biznesləri sil?" : "Delete selected businesses?")
+          : (language === "az" ? "Biznesi sil?" : "Delete business?")}
+        message={pendingBulkDelete
+          ? allEntitiesSelected ? t.deleteAllBusinessesConfirmation : t.deleteSelectedBusinessesConfirmation
+          : t.deleteBusinessConfirmation}
+        confirmLabel={pendingBulkDelete ? (allEntitiesSelected ? t.deleteAll : t.deleteSelected) : t.delete}
         danger
-        requireText={pendingDelete?.name}
         onConfirm={handleDelete}
-        onCancel={() => setPendingDelete(null)}
+        onCancel={() => {
+          setPendingDelete(null);
+          setPendingBulkDelete(false);
+        }}
       />
 
       {/* Existing entity drawer */}
