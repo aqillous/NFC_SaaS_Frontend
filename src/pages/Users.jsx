@@ -265,6 +265,7 @@ export default function Users() {
       {showCreate && (
         <CreateUserModal
           entities={entities}
+          t={t}
           onClose={() => setShowCreate(false)}
           onCreated={(user) => {
             setUsers((current) => [user, ...current]);
@@ -378,7 +379,7 @@ function StatusBadge({ active }) {
   );
 }
 
-function CreateUserModal({ entities, onClose, onCreated }) {
+function CreateUserModal({ entities, t, onClose, onCreated }) {
   const [mode, setMode] = useState("entity");
 
   const [email, setEmail] = useState("");
